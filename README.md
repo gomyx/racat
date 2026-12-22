@@ -1,97 +1,65 @@
 # racat
 
-racat: point it at your dates and durations, get a list of fold ambiguous findings, nothing more.
+Unicode normalisation checker: racat finds text that looks identical on screen but differs underneath, in filenames, source code and data.
 
-racat - fold ambiguous for dates and durations, in TypeScript
+## A puzzle it solves
 
+A user cannot log in although the username on their ticket matches the database character for character. It doesn't. One side stores `é` as a single code point, U+00E9, and the other as `e` followed by a combining acute, U+0301. Comparison by bytes says they are different people.
 
-## Documentation
-
-- [Usage guide](./USAGE.md): commands, flags and exit codes
-- [Design notes](./DESIGN.md): scope and the decisions behind the output format
-- [FAQ](./FAQ.md): common questions about fold ambiguous
-- [Changelog](./CHANGELOG.md): what changed in each release
-- [Examples](./EXAMPLES.md): sample inputs and the reports they produce
-- [Releases](https://github.com/gomyx/racat/releases) and [wiki](https://github.com/gomyx/racat/wiki)
-
-## Motivation
-
-It is easy to assume this is solved. It is not: adding a month to January 31 has no single right answer, while epoch timestamps can be seconds, milliseconds or microseconds.
-
-## Running it
+## Usage
 
 ```sh
-npx racat sample.time
+racat scan src/ data/users.csv
 ```
 
-From code:
-
-```ts
-import { run } from "./index";
-
-process.exitCode = run(["--fail-fast", "sample.time"]);
+```
+data/users.csv:41  not NFC      "Jose\u0301"  -> "Jos\u00e9"
+src/auth.js:12     mixed script "pаypal" contains CYRILLIC SMALL LETTER A
+src/auth.js:30     bidi control U+202E inside a comment
+docs/a.md:7        invisible    U+200B between "no" and "where"
 ```
 
-Exit codes: 0 clean, 1 findings, 2 unreadable input.
+## Forms in brief
 
-## What it catches
+NFC composes characters and is what most of the web expects. NFD splits them apart, and you meet it in filenames that passed through older Macs. NFKC and NFKD go further and fold compatibility variants, turning a full width `Ａ` into `A` and the ligature `ﬁ` into two letters. That folding loses information, so it suits matching keys and is wrong for stored prose.
 
-- The IANA time zone database changes several times a year.
-- ISO 8601 allows week dates and ordinal dates as well as calendar dates.
-- Time zone abbreviations like CST are ambiguous across regions.
-
-## Getting it
+## Fixing
 
 ```sh
-npm install github:gomyx/racat
+racat fix --form NFC data/users.csv
 ```
 
-Single file, standard library only. Works on Node 20 or newer.
+Only the form is changed. Mixed script words, control characters and invisible spaces are reported and left alone, because the right repair depends on intent. Zero width joiners are legitimate inside emoji sequences and several writing systems, and they are not flagged there.
+
+## Installing
+
+Build with `dune build` under OCaml 5. The Unicode tables are compiled in; `racat --unicode` prints which version of the standard they come from.
+
+## Filenames
+
+`racat names ~/Projects` lists entries in a directory whose names collide after normalisation. Those trees cannot be checked out safely on a file system that normalises, and one file of each pair will appear to vanish.
 
 ## Flags
 
-| Option | Effect |
+| Flag | Effect |
 |---|---|
-| `--silent` | suppress output; rely on the exit code |
-| `--format ndjson` | one JSON object per finding |
-| `--fail-fast` | stop at the first finding |
-| `--write` | save a repaired copy as <input>.fixed |
-| `-` | read from stdin |
+| `--confusables` | compare identifiers against a list you supply |
+| `--script Latin,Greek` | allow these together in one word |
+| `--only bidi` | run a single category |
+| `--stdin-name x.py` | pick comment rules for piped input |
 
-## Known gaps
+## Exit status
 
-Malformed timestamps are flagged, not repaired.
+0 when clean, 1 when something was reported, 2 when a file is not valid UTF-8. The last case is listed with the byte offset of the first bad sequence.
 
-## Helping out
+## What it leaves alone
 
-Patches with a fixture are easy to merge.
+Case folding and locale rules, such as the Turkish dotted I, are a separate problem. Binary files are skipped. Normalisation also has to be applied at the boundary where input arrives; cleaning a database once does nothing for the rows that show up tomorrow.
 
-## Notes on dates and durations
+## Trojan source
 
-Adding a month to January 31 has no single right answer. Epoch timestamps can be seconds, milliseconds or microseconds. The IANA time zone database changes several times a year. ISO 8601 allows week dates and ordinal dates as well as calendar dates. Time zone abbreviations like CST are ambiguous across regions. Leap seconds exist in UTC but most systems ignore them.
+Bidirectional control characters can reorder how a line is displayed, so a reviewer sees a comment where the compiler sees live code. There is almost no honest reason to have U+202E in a program. If you keep right to left strings in source for localisation, write them as escapes, which review tools display faithfully, or move them to resource files and exclude that folder from the bidi category.
 
-## Sample output
+## In a commit hook
 
-```
-racat [note] timestamp #1: adding a month to January 31 has no single right answer
-racat [pass] timestamp #2: epoch timestamps can be seconds, milliseconds or microsecond
-racat [repair] timestamp #3: the IANA time zone database changes several times a year
-racat [note] timestamp #4: ISO 8601 allows week dates and ordinal dates as well as cale
-racat [repair] timestamp #5: time zone abbreviations like CST are ambiguous across region
-racat [note] timestamp #6: leap seconds exist in UTC but most systems ignore them
-racat [repair] timestamp #7: adding a month to January 31 has no single right answer
-racat [note] timestamp #8: epoch timestamps can be seconds, milliseconds or microsecond
-racat [pass] timestamp #9: the IANA time zone database changes several times a year
-```
-
-## Tests
-
-Each rule has a fixture under tests/ and an expected report; the runner diffs them exactly. A fixed bug gets a new fixture.
-
-## Choices made
-
-Findings go to stdout, diagnostics to stderr. Flags only, no config file. Strict by default, with flags to loosen.
-
-## History
-
-- v0.1.0: initial tagged release.
+`git diff --cached --name-only | xargs racat scan` keeps new problems out while you clean the old ones at your own pace.
